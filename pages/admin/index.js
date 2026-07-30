@@ -1,7 +1,7 @@
 import Header from '../../components/Header'
 import { useState, useEffect } from 'react'
 import { db, auth } from '../../lib/firebase'
-import { collection, addDoc, query, onSnapshot, deleteDoc, doc } from 'firebase/firestore'
+import { collection, addDoc, query, onSnapshot, deleteDoc, doc, getDoc } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 
 export default function Admin(){
@@ -17,10 +17,8 @@ export default function Admin(){
     const unsubAuth = onAuthStateChanged(auth, u=>{
       setUser(u)
       if(u){
-        // check admins collection for uid
         const admRef = doc(db,'admins',u.uid)
-        // read once
-        admRef.get ? admRef.get().then(d=>{ if(d.exists()) setIsAdmin(true) }) : null
+        getDoc(admRef).then(d=>{ if(d.exists()) setIsAdmin(true) })
       }
     })
     const q = query(collection(db,'products'))
@@ -56,16 +54,29 @@ export default function Admin(){
   }
 
   const addProduct = async ()=>{
+    if(!isAdmin) return alert('Only admins can add products')
     if(!title||!price) return alert('title and price required')
     let img = imageUrl
     try{
       if(imageFile) img = await uploadImage(imageFile)
     }catch(err){ console.error(err); alert('image upload failed'); return }
 
-    await addDoc(collection(db,'products'),{title,price:Number(price),image:img})
+    const docRef = await addDoc(collection(db,'products'),{title,price:Number(price),image:img})
+
+    // index to Algolia via server API (requires admin token)
+    try{
+      const idToken = await auth.currentUser.getIdToken()
+      await fetch('/api/algolia/index',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization': `Bearer ${idToken}`},
+        body: JSON.stringify({product:{id:docRef.id,title,price:Number(price),image:img}})
+      })
+    }catch(e){ console.warn('algolia index failed', e) }
+
     setTitle(''); setPrice(''); setImageUrl(''); setImageFile(null)
   }
   const remove = async (id)=>{
+    if(!isAdmin) return alert('Only admins can delete products')
     await deleteDoc(doc(db,'products',id))
   }
 
